@@ -15,7 +15,7 @@ from app.ml import Engine, FEATURES, NUM, CAT, OPTIONS
 async def lifespan(app):
     app.state.engine=Engine()
     yield
-app=FastAPI(title='ChurnVision AI',version='1.0.0',description='Customer churn analytics and explainable ML inference.',lifespan=lifespan)
+app=FastAPI(title='ChurnVision AI',version='2.0.0',description='Customer churn analytics and explainable ML inference.',lifespan=lifespan)
 STATIC=Path(__file__).parent/'static'
 app.mount('/static',StaticFiles(directory=STATIC),name='static')
 class Customer(BaseModel):
@@ -72,9 +72,9 @@ def template():
 @app.post('/api/batch')
 async def batch(file:UploadFile=File(...)):
     raw=await file.read(2_000_001)
-    if len(raw)>2_000_000: raise HTTPException(413,'CSV must be under 2 MB.')
-    try: d=pd.read_csv(BytesIO(raw),nrows=2001)
-    except Exception: raise HTTPException(422,'Invalid CSV.')
+    if len(raw)>2_000_000: raise HTTPException(413,'File must be under 2 MB.')
+    try: d=pd.read_excel(BytesIO(raw),nrows=2001,engine='openpyxl') if (file.filename or '').lower().endswith('.xlsx') else pd.read_csv(BytesIO(raw),nrows=2001)
+    except Exception: raise HTTPException(422,'Invalid CSV or XLSX.')
     if not 0<len(d)<=2000: raise HTTPException(422,'Upload 1–2,000 rows.')
     missing=set(FEATURES)-set(d.columns)
     if missing: raise HTTPException(422,f'Missing columns: {sorted(missing)}')
@@ -82,5 +82,25 @@ async def batch(file:UploadFile=File(...)):
     for i,row in enumerate(d[FEATURES].to_dict('records')):
         try: rows.append(Customer(**row).model_dump())
         except Exception: raise HTTPException(422,f'Invalid values on CSV row {i+2}. Check schema and service consistency.')
-    e=eng(); result=pd.DataFrame(rows); p=e.predict(result);result['churn_probability']=p.round(6);result['prediction']=np.where(p>=e.threshold,'Churn','Retain');result['risk_tier']=[tier(q) for q in p]
+    e=eng(); result=pd.DataFrame(rows); p=e.predict(result);result['churn_probability']=p.round(6);result['prediction']=np.where(p>=e.threshold,'Churn','Retain');result['risk_tier']=[tier(q) for q in p];result['monthly_weighted_exposure']=(result.MonthlyCharges*p).round(2);result['retention_action']=[rec(row,float(score)) for row,score in zip(rows,p)]
     return StreamingResponse(iter([result.to_csv(index=False)]),media_type='text/csv',headers={'Content-Disposition':'attachment; filename=churn-predictions.csv'})
+
+@app.post('/api/scenarios')
+def scenarios(customer:Customer):
+    base=customer.model_dump()
+    variants=[('Current profile',base)]
+    if base['Contract']=='Month-to-month':
+        variants.append(('One-year contract',{**base,'Contract':'One year'}))
+    if base['InternetService']!='No' and base['TechSupport']=='No':
+        variants.append(('Add technical support',{**base,'TechSupport':'Yes'}))
+    if base['InternetService']!='No' and base['OnlineSecurity']=='No':
+        variants.append(('Add online security',{**base,'OnlineSecurity':'Yes'}))
+    variants.append(('10% lower monthly charge',{**base,'MonthlyCharges':round(base['MonthlyCharges']*.9,2)}))
+    scores=eng().predict(pd.DataFrame([v for _,v in variants]))
+    return {'scenarios':[{'name':name,'probability':round(float(score),6),'change_pp':round(float(score-scores[0])*100,2)} for (name,_),score in zip(variants,scores)],'note':'Model sensitivity only; not a causal estimate of intervention effectiveness.'}
+
+@app.get('/api/retention-report')
+def retention_report(contract:str='All',internet:str='All',threshold:float=Query(.5,ge=0,le=1)):
+    d=dashboard(contract,internet,threshold)
+    rows=[{'metric':k,'value':d[k]} for k in ['source','total','churned','rate','active','flagged','revenue_at_risk','weighted_exposure','threshold']]
+    return StreamingResponse(iter([pd.DataFrame(rows).to_csv(index=False)]),media_type='text/csv',headers={'Content-Disposition':'attachment; filename=retention-report.csv'})
