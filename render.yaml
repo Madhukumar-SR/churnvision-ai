@@ -1,0 +1,6 @@
+services:
+  - type: web
+    name: churnvision-ai
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
