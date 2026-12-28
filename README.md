@@ -1,5 +1,10 @@
 # ChurnVision AI
 
+## Live demo
+
+[Open live demo ↗](https://churnvision-ai.onrender.com)
+
+
 A customer churn analytics and explainable machine learning portfolio project for Madhukumar S R.
 
 ## Features
