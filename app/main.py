@@ -109,3 +109,12 @@ def retention_report(contract:str='All',internet:str='All',threshold:float=Query
 def data_quality():
     e=eng(); d=e.df
     return {'records':len(d),'missing_values':int(d.isna().sum().sum()),'duplicate_customer_ids':int(d.customerID.duplicated().sum()),'source':e.source}
+
+@app.get('/api/segments')
+def segments():
+    d=eng().df.copy()
+    d['churned']=d.Churn.eq('Yes').astype(int)
+    d['tenure_band']=pd.cut(d.tenure,[-1,12,24,48,120],labels=['0–12','13–24','25–48','49+'])
+    rows=d.groupby(['Contract','tenure_band'],observed=True).agg(customers=('churned','size'),churned=('churned','sum'),mean_monthly=('MonthlyCharges','mean')).reset_index()
+    rows['churn_rate']=rows.churned/rows.customers
+    return {'segments':rows.astype({'tenure_band':'str'}).to_dict('records'),'note':'Descriptive segment statistics; not causal.'}
