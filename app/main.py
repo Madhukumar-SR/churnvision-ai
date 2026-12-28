@@ -104,3 +104,8 @@ def retention_report(contract:str='All',internet:str='All',threshold:float=Query
     d=dashboard(contract,internet,threshold)
     rows=[{'metric':k,'value':d[k]} for k in ['source','total','churned','rate','active','flagged','revenue_at_risk','weighted_exposure','threshold']]
     return StreamingResponse(iter([pd.DataFrame(rows).to_csv(index=False)]),media_type='text/csv',headers={'Content-Disposition':'attachment; filename=retention-report.csv'})
+
+@app.get('/api/data-quality')
+def data_quality():
+    e=eng(); d=e.df
+    return {'records':len(d),'missing_values':int(d.isna().sum().sum()),'duplicate_customer_ids':int(d.customerID.duplicated().sum()),'source':e.source}
